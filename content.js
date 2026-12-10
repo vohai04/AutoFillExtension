@@ -41,16 +41,16 @@
       Array.from(el.labels || []).some(visible)));
   const checked = el => {
     if (!el) return false;
-    // 1. Native checked attribute / property
+    // 1. Native checked attribute / ARIA / Data attributes
     if (el.checked === true) return true;
-    // 2. ARIA checked
     if (el.getAttribute('aria-checked') === 'true') return true;
-    // 3. Data attributes (Radix, Chakra, Tailwind UI)
     if (el.getAttribute('data-state') === 'checked' || el.getAttribute('data-checked') === 'true' || el.getAttribute('data-checked') === '') return true;
+    // For native inputs, do not bleed checked state from parent option-list containers
+    if (el.matches('input[type="radio"], input[type="checkbox"]')) return false;
 
-    // 4. Container wrapper (label, custom div option card)
-    const card = el.closest('label, [role="radio"], [role="checkbox"], [class*="option"], [class*="choice"], [class*="item"]') || el.parentElement;
-    if (card && card !== el) {
+    // 2. Container wrapper for custom ARIA choice elements (only single-option wrappers)
+    const card = el.closest('label, [role="radio"], [role="checkbox"]') || el.parentElement;
+    if (card && card !== el && card.querySelectorAll(CHOICE).length <= 1) {
       if (card.getAttribute('aria-checked') === 'true') return true;
       if (card.getAttribute('data-state') === 'checked' || card.getAttribute('data-checked') === 'true') return true;
       if (card.querySelector('input:checked')) return true;
@@ -254,27 +254,47 @@
     if (/^\d+$/.test(s)) return parseInt(s, 10);
     const words = {
       'mot': 1, 'hai': 2, 'ba': 3, 'bon': 4, 'nam': 5,
-      'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5
+      'sau': 6, 'bay': 7, 'tam': 8, 'chin': 9, 'muoi': 10,
+      'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+      'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10
     };
     return words[s] || null;
   }
+
+  const NUM_TOKEN = '(\\d+|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|one|two|three|four|five|six|seven|eight|nine|ten)';
 
   // Extract choice limit constraints: max, min, exact
   function getChoiceLimits(text) {
     const norm = normalize(text);
     let max = null, min = null, exact = null;
 
-    let m = norm.match(/(?:toi da|nhieu nhat|khong qua|up to|at most|no more than)\s*(\d+|mot|hai|ba|bon|nam|one|two|three)/i) ||
-            norm.match(/(\d+)\s*(?:tro xuong|options? or fewer)/i);
+    // 1. Range e.g. "tu 2 den 3", "between 2 and 4"
+    let m = norm.match(new RegExp(`(?:tu|between)\\s*${NUM_TOKEN}\\s*(?:den|toi|to|and|-)\\s*${NUM_TOKEN}`, 'i'));
+    if (m) {
+      min = parseNumberOrWord(m[1]);
+      max = parseNumberOrWord(m[2]);
+    }
+
+    // 2. Explicit max ("toi da 2", "nhieu nhat 3", "khong qua 2", "vuot qua 2", "2 tro xuong", "at most 2", "more than 2")
+    m = norm.match(new RegExp(`(?:toi da|nhieu nhat|khong qua|khong vuot qua|vuot qua|chi duoc chon toi da|up to|at most|no more than|more than|maximum(?: of)?|max(?:imum)?)\\s*(?:la\\s*)?${NUM_TOKEN}`, 'i')) ||
+        norm.match(new RegExp(`${NUM_TOKEN}\\s*(?:lua chon|dap an|tuy chon|phuong an|muc|options?|choices?)?\\s*(?:tro xuong|or fewer|or less|max\\b)`, 'i'));
     if (m) max = parseNumberOrWord(m[1]);
 
-    m = norm.match(/(?:chinh xac|dung|exactly)\s*(\d+|mot|hai|ba|bon|nam|one|two|three)/i) ||
-        norm.match(/chon\s+(\d+|mot|hai|ba|bon|nam|one|two|three)\s*(?:cau|lua chon|dap an|options?|choices?)/i) ||
-        norm.match(/\(chon\s+(\d+|mot|hai|ba|bon|nam|one|two|three)\)/i);
-    if (m) exact = parseNumberOrWord(m[1]);
-
-    m = norm.match(/(?:it nhat|toi thieu|at least)\s*(\d+|mot|hai|ba|bon|nam|one|two|three)/i);
+    // 3. Explicit min ("it nhat 2", "toi thieu 2", "2 tro len", "at least 2")
+    m = norm.match(new RegExp(`(?:it nhat|toi thieu|khong it hon|at least|minimum(?: of)?|min(?:imum)?)\\s*(?:la\\s*)?${NUM_TOKEN}`, 'i')) ||
+        norm.match(new RegExp(`${NUM_TOKEN}\\s*(?:lua chon|dap an|tuy chon|phuong an|muc|options?|choices?)?\\s*(?:tro len|or more|min\\b)`, 'i'));
     if (m) min = parseNumberOrWord(m[1]);
+
+    // 4. Exact count ("chon dung 2", "yeu cau chon 2", "chi duoc chon 2", "(chon 2)", "chon 2 dap an", "must select 2")
+    const strictExact = norm.match(new RegExp(`(?:chinh xac|dung|exactly)\\s*${NUM_TOKEN}`, 'i'));
+    if (strictExact) {
+      exact = parseNumberOrWord(strictExact[1]);
+    } else if (min === null && max === null) {
+      m = norm.match(new RegExp(`(?:yeu cau chon|yeu cau|phai chon|can chon|vui long chon|chi duoc chon|chi chon|hay chon|chon|must select|please select|select|choose)\\s*${NUM_TOKEN}\\s*(?:cau|lua chon|dap an|tuy chon|phuong an|muc|y|yeu to|dieu|mon|loai|cong cu|ket qua|o|options?|choices?|items?|answers?)\\b`, 'i')) ||
+          norm.match(new RegExp(`\\(\\s*(?:chon|yeu cau|chi chon|select|choose)\\s*${NUM_TOKEN}\\s*\\)`, 'i')) ||
+          norm.match(new RegExp(`(?:yeu cau chon|yeu cau|chi duoc chon|chi chon|phai chon|can chon|must select|select exactly)\\s*${NUM_TOKEN}(?:\\b|$)`, 'i'));
+      if (m) exact = parseNumberOrWord(m[1]);
+    }
 
     return { max, min, exact };
   }
@@ -282,6 +302,11 @@
   function isOtherOption(el) {
     const t = normalize(label(el) + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.value || ''));
     return /muc khac|cau tra loi khac|tuy chon khac|\bkhac\b|\bother\b/.test(t);
+  }
+
+  function isExclusiveOption(el) {
+    const t = normalize(label(el) + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.value || ''));
+    return /^(khong co|khong choi|khong dung|khong su dung|khong ap dung|chua tung|toi khong|khong co y kien|none|none of the above)(\b|$)/.test(t);
   }
 
   function isOtherTextInput(el) {
@@ -316,6 +341,8 @@
         let targetCount = 1;
         if (limits.exact !== null) {
           targetCount = Math.min(limits.exact, group.items.length);
+        } else if (limits.min !== null && limits.max !== null) {
+          targetCount = Math.min(Math.max(limits.min, 1), limits.max, group.items.length);
         } else if (limits.max !== null) {
           targetCount = Math.min(limits.max, group.items.length);
         } else if (limits.min !== null) {
@@ -324,7 +351,7 @@
           targetCount = Math.min(choose([1, 2]), group.items.length);
         }
 
-        const regularItems = group.items.filter(it => !isOtherOption(it));
+        const regularItems = group.items.filter(it => !isOtherOption(it) && !isExclusiveOption(it));
         const pool = regularItems.length >= targetCount ? regularItems : group.items;
         const shuffled = [...pool].sort(() => Math.random() - 0.5);
         for (let i = 0; i < targetCount; i++) {
@@ -460,6 +487,77 @@
   }
 
   // --- Auto Repair Invalid / Error Questions ---
+  const ERROR_SELECTOR = '[role="alert"], .error-message, .field-error, .invalid-feedback, .text-danger, .error, [class*="error"], [class*="invalid"], [class*="text-red-"], [class*="text-rose-"]';
+  const ERROR_TEXT_RE = /bat buoc|vui long|chua chon|chua tra loi|khong hop le|it nhat|toi da|nhieu nhat|toi thieu|phai chon|chi duoc chon|khong duoc chon|vuot qua|yeu cau|can nhap|can chon|dien|tra loi|required|invalid|please|must|cannot select|select at|nhap mot so|enter a number|numeric/i;
+  const STRICT_ERROR_RE = /phai chon|chi duoc chon|khong duoc chon|khong hop le|chua chon|chua tra loi|vuot qua|khong the chon|must select|cannot select|too many|too few|nhap mot so|enter a number/i;
+
+  function isRedTextColor(el) {
+    try {
+      const m = el.ownerDocument.defaultView.getComputedStyle(el).color.match(/\d+/g);
+      return m && Number(m[0]) >= 165 && Number(m[1]) <= 105 && Number(m[2]) <= 105;
+    } catch {
+      return false;
+    }
+  }
+
+  function getVisibleErrorElements(scope = null) {
+    const queryAll = selector => scope ? Array.from(scope.querySelectorAll(selector)) : all(selector);
+    const seen = new Set();
+    const results = [];
+
+    for (const el of queryAll(ERROR_SELECTOR).filter(visible)) {
+      if (el.querySelector(CONTROL) && el.getAttribute('role') !== 'alert') continue;
+      const text = el.textContent.trim();
+      if (!text || timingNotice(text)) continue;
+      if (el.matches('[role="alert"], .error-message, .field-error, .invalid-feedback, .text-danger') || ERROR_TEXT_RE.test(normalize(text))) {
+        seen.add(el);
+        results.push(el);
+      }
+    }
+
+    for (const el of queryAll('p, span, small, div[class*="text-"]').filter(visible)) {
+      if (seen.has(el) || el.querySelector(CONTROL)) continue;
+      if (el.closest('label, button, a, h1, h2, h3, h4, h5, h6, [role="heading"], [role="radio"], [role="checkbox"]')) continue;
+      const text = el.textContent.trim();
+      if (!text || text.length > 220 || timingNotice(text)) continue;
+      const norm = normalize(text);
+      if (STRICT_ERROR_RE.test(norm) || (isRedTextColor(el) && ERROR_TEXT_RE.test(norm))) {
+        seen.add(el);
+        results.push(el);
+      }
+    }
+
+    return results;
+  }
+
+  function getQuestionErrorText(container, grp = null) {
+    const rootsToScan = [container, grp?.scope, container?.parentElement].filter(Boolean);
+    const texts = [];
+    for (const r of rootsToScan) {
+      for (const el of getVisibleErrorElements(r)) {
+        const owner = questionContainer(el);
+        if (r !== container?.parentElement || owner === container || owner === grp?.scope) {
+          texts.push(el.textContent.trim());
+        }
+      }
+    }
+    return texts.join(' ');
+  }
+
+  function checkboxNeedsRepair(grp, container) {
+    const checkedItems = grp.items.filter(checked);
+    const errText = getQuestionErrorText(container, grp);
+    const limits = getChoiceLimits(`${prompt(grp.items[0])} ${container?.textContent || ''} ${errText}`);
+    const hasExclusiveConflict = checkedItems.length > 1 && checkedItems.some(isExclusiveOption);
+    if (errText) return true;
+    if (hasExclusiveConflict) return true;
+    if (checkedItems.length === 0) return true;
+    if (limits.max !== null && checkedItems.length > limits.max) return true;
+    if (limits.exact !== null && checkedItems.length !== limits.exact) return true;
+    if (limits.min !== null && checkedItems.length < limits.min) return true;
+    return false;
+  }
+
   function getInvalidQuestionContainers() {
     const list = [];
     const seen = new Set();
@@ -473,21 +571,19 @@
     }
 
     // 2. Visible error alerts/labels inside or near question containers
-    const errorAlerts = all('.error-message, .field-error, .invalid-feedback, [role="alert"], .text-danger, .has-error, .error, [class*="error"], [class*="invalid"], [class*="text-red-"], [class*="text-rose-"]')
-      .filter(visible);
-    for (const el of errorAlerts) {
-      const text = el.textContent.trim();
-      if (text && !timingNotice(text) &&
-          /bat buoc|vui long|chua chon|chua tra loi|khong hop le|it nhat|toi da|can nhap|dien|tra loi|required|invalid|please|must|nhap mot so|enter a number|numeric/i.test(normalize(text))) {
-        const c = questionContainer(el) || el.closest('[class*="rounded"], [class*="card"], [class*="border"], section, fieldset') || el.parentElement;
-        if (c && !seen.has(c)) { seen.add(c); list.push(c); }
-      }
+    for (const el of getVisibleErrorElements()) {
+      const c = questionContainer(el) || el.closest('[class*="rounded"], [class*="card"], [class*="border"], section, fieldset') || el.parentElement;
+      if (c && !seen.has(c)) { seen.add(c); list.push(c); }
     }
 
-    // 3. Question containers with unselected choice groups (radio / checkbox)
+    // 3. Question containers with unselected or limit-violating choice groups (radio / checkbox)
     for (const grp of groups(controls())) {
-      if (!grp.items.some(checked)) {
-        const c = grp.scope || questionContainer(grp.items[0]);
+      const c = grp.scope || questionContainer(grp.items[0]);
+      if (grp.type === 'checkbox') {
+        if (c && checkboxNeedsRepair(grp, c) && !seen.has(c)) {
+          seen.add(c); list.push(c);
+        }
+      } else if (!grp.items.some(checked)) {
         if (c && !seen.has(c)) { seen.add(c); list.push(c); }
       }
     }
@@ -526,45 +622,70 @@
         if (!alive(token)) return;
 
         if (grp.type === 'checkbox') {
-          const qText = prompt(grp.items[0]) + ' ' + (container.textContent || '');
+          const errorText = getQuestionErrorText(container, grp);
+          const qText = `${prompt(grp.items[0])} ${container.textContent || ''} ${errorText}`;
           const limits = getChoiceLimits(qText);
           const checkedItems = grp.items.filter(checked);
-          const uncheckedItems = grp.items.filter(el => !checked(el));
+          const hasError = Boolean(errorText) || grp.items.some(el => el.getAttribute('aria-invalid') === 'true');
+          const hasExclusiveConflict = checkedItems.length > 1 && checkedItems.some(isExclusiveOption);
 
-          if (limits.max !== null && checkedItems.length > limits.max) {
-            // ĐANG CHỌN QUÁ SỐ LƯỢNG CHO PHÉP (VD: 8 > 3) -> UNCHECK BỚT
-            const toUncheck = checkedItems.slice(limits.max);
-            for (const it of toUncheck) {
-              setChoiceChecked(it, false);
-              await sleep(100);
-            }
-          } else if (limits.exact !== null && checkedItems.length > limits.exact) {
-            const toUncheck = checkedItems.slice(limits.exact);
-            for (const it of toUncheck) {
-              setChoiceChecked(it, false);
-              await sleep(100);
-            }
-          } else if (limits.exact !== null && checkedItems.length < limits.exact) {
-            const missing = limits.exact - checkedItems.length;
-            const toCheck = uncheckedItems.slice(0, missing);
-            for (const it of toCheck) {
-              setChoiceChecked(it, true);
-              await sleep(100);
-            }
-          } else if (limits.min !== null && checkedItems.length < limits.min) {
-            const missing = limits.min - checkedItems.length;
-            const toCheck = uncheckedItems.slice(0, missing);
-            for (const it of toCheck) {
-              setChoiceChecked(it, true);
-              await sleep(100);
-            }
+          let desiredCount = checkedItems.length;
+          if (limits.exact !== null) {
+            desiredCount = Math.min(limits.exact, grp.items.length);
+          } else if (limits.min !== null && limits.max !== null) {
+            const clamped = Math.min(Math.max(checkedItems.length || limits.min, limits.min), limits.max);
+            desiredCount = Math.min(clamped, grp.items.length);
+          } else if (limits.max !== null) {
+            if (checkedItems.length > limits.max) desiredCount = limits.max;
+            else if (checkedItems.length === 0) desiredCount = Math.min(limits.max, 1);
+            else if (hasError && checkedItems.length > 1) desiredCount = checkedItems.length - 1;
+          } else if (limits.min !== null) {
+            if (checkedItems.length < limits.min) desiredCount = Math.min(limits.min, grp.items.length);
+            else if (hasError && checkedItems.length > limits.min) desiredCount = limits.min;
           } else if (checkedItems.length === 0) {
-            const target = limits.exact ?? limits.max ?? limits.min ?? 1;
-            const count = Math.min(target, grp.items.length);
-            const toCheck = grp.items.slice(0, count);
-            for (const it of toCheck) {
+            desiredCount = 1;
+          } else if (hasExclusiveConflict) {
+            desiredCount = checkedItems.filter(it => !isExclusiveOption(it)).length || 1;
+          } else if (hasError) {
+            // Error occurred without explicit numeric limit in message: step down to <= 2 then 1
+            desiredCount = checkedItems.length > 2 ? 2 : 1;
+          }
+
+          // First uncheck exclusive/other conflicts or excess choices
+          if (hasExclusiveConflict) {
+            for (const it of checkedItems.filter(isExclusiveOption)) {
+              setChoiceChecked(it, false);
+              await sleep(100);
+            }
+          }
+
+          let currentChecked = grp.items.filter(checked);
+          if (currentChecked.length > desiredCount) {
+            const orderedUncheck = [
+              ...currentChecked.filter(it => isExclusiveOption(it) || isOtherOption(it)),
+              ...currentChecked.filter(it => !isExclusiveOption(it) && !isOtherOption(it)).reverse()
+            ];
+            for (const it of orderedUncheck.slice(0, currentChecked.length - desiredCount)) {
+              setChoiceChecked(it, false);
+              await sleep(100);
+            }
+          } else if (currentChecked.length < desiredCount) {
+            const uncheckedItems = grp.items.filter(el => !checked(el));
+            const regularUnchecked = uncheckedItems.filter(it => !isOtherOption(it) && !isExclusiveOption(it));
+            const pool = regularUnchecked.length >= (desiredCount - currentChecked.length)
+              ? [...regularUnchecked].sort(() => Math.random() - 0.5)
+              : uncheckedItems;
+            for (const it of pool.slice(0, desiredCount - currentChecked.length)) {
               setChoiceChecked(it, true);
               await sleep(100);
+            }
+          } else if (hasError && currentChecked.length === 1 && limits.exact === null && limits.min === null && limits.max === null) {
+            // Single selection triggered an error -> switch to another regular option
+            const alts = grp.items.filter(it => !checked(it) && !isOtherOption(it) && !isExclusiveOption(it));
+            if (alts.length) {
+              setChoiceChecked(currentChecked[0], false);
+              await sleep(80);
+              setChoiceChecked(choose(alts), true);
             }
           }
           await sleep(100);
@@ -751,8 +872,11 @@
     const invalid = all('input:invalid,textarea:invalid,select:invalid,[aria-invalid="true"]')
       .filter(usable).filter(el => !el.readOnly);
     if (invalid.length) return 'Cần kiểm tra trường bắt buộc hoặc định dạng câu trả lời.';
-    const alerts = all('[role="alert"],.error-message,.field-error').filter(visible);
-    if (alerts.some(el => el.textContent.trim() && !timingNotice(el.textContent))) return 'Trang khảo sát báo lỗi. Hãy kiểm tra câu trả lời.';
+    const alerts = getVisibleErrorElements();
+    if (alerts.length) {
+      const sample = alerts[0].textContent.trim().slice(0, 100);
+      return `Trang khảo sát báo lỗi: ${sample}`;
+    }
     return null;
   }
   async function stop(message, token) {
@@ -1085,14 +1209,21 @@
       if (!alive(token)) return;
 
       // Auto-repair any questions that were missed or marked invalid before proceeding
+      let repairedBeforeClick = false;
       for (let repairPass = 0; repairPass < 3 && alive(token); repairPass++) {
         const hasInvalid = await autoRepairAllInvalid(token);
+        if (hasInvalid) repairedBeforeClick = true;
         if (!hasInvalid || !validationError()) break;
         await sleep(300);
       }
 
       const error = validationError();
-      if (error) { await stop(`⚠️ ${error}`, token); return; }
+      const hasNativeInvalid = all('input:invalid,textarea:invalid,select:invalid,[aria-invalid="true"]')
+        .filter(usable).some(el => !el.readOnly);
+      if (error && (hasNativeInvalid || !repairedBeforeClick)) {
+        await stop(`⚠️ ${error}`, token);
+        return;
+      }
 
       const ready = await waitForNavigation(token);
       if (!alive(token)) return;
@@ -1131,12 +1262,13 @@
 
         // If the page transitioned to a new step, empty controls belong to the new page (fill on next loop pass).
         if (pageChanged) {
-          const explicitError = all('[role="alert"],.error-message,.field-error,[aria-invalid="true"]').filter(visible);
-          if (explicitError.some(el => el.getAttribute('aria-invalid') === 'true' ||
-            (el.textContent.trim() && !timingNotice(el.textContent)))) {
-            if (repairRetries < 3) {
+          const explicitError = getVisibleErrorElements();
+          const hasInvalidAttr = all('[aria-invalid="true"]').some(visible);
+          if (hasInvalidAttr || explicitError.length) {
+            if (repairRetries < 5) {
               repairRetries++;
               await autoRepairAllInvalid(token);
+              await sleep(300);
               continue;
             }
             await stop(`⚠️ ${validationError() || 'Trang khảo sát báo lỗi.'}`, token);
@@ -1149,9 +1281,9 @@
         // Page did NOT advance. Check if validation error blocked it and attempt auto-repair.
         const errorAfter = validationError();
         if (errorAfter) {
-          if (repairRetries < 3) {
+          if (repairRetries < 5) {
             repairRetries++;
-            await save({ botStatus: `🔧 Phát hiện câu hỏi báo lỗi, đang tự động sửa (${repairRetries}/3)...` });
+            await save({ botStatus: `🔧 Phát hiện câu hỏi báo lỗi, đang đọc lỗi và chọn lại (${repairRetries}/5)...` });
             await autoRepairAllInvalid(token);
             await sleep(400);
             const retryReady = await waitForNavigation(token);
@@ -1160,6 +1292,7 @@
               button = retryReady.button;
               button.scrollIntoView({block:'center'});
               button.click();
+              await sleep(500);
               deadline = Date.now() + 15000;
               continue;
             }

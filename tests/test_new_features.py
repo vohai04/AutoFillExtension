@@ -345,6 +345,106 @@ def test_external_survey_stops_before_submit(page):
     assert 'kiểm tra' in page.evaluate('testState.botStatus').lower()
     print('PASS test_external_survey_stops_before_submit')
 
+def test_checkbox_all_selected_reduces_to_2_from_error(page):
+    """Test when all checkboxes are selected and error says 'Chỉ được chọn 2' / 'Yêu cầu chọn 2', bot reads error & reduces to 2."""
+    html = """<main>
+      <h1>Khảo sát chủ đề</h1>
+      <div class="rounded-xl border p-4">
+        <p>1. Bạn quan tâm đến những chủ đề nào? *</p>
+        <div class="options-list">
+          <div class="flex"><input type="checkbox" name="topic" value="1" checked><span>Công nghệ</span></div>
+          <div class="flex"><input type="checkbox" name="topic" value="2" checked><span>Kinh tế</span></div>
+          <div class="flex"><input type="checkbox" name="topic" value="3" checked><span>Giáo dục</span></div>
+          <div class="flex"><input type="checkbox" name="topic" value="4" checked><span>Sức khỏe</span></div>
+          <div class="flex"><input type="checkbox" name="topic" value="5" checked><span>Du lịch</span></div>
+          <div class="flex"><input type="checkbox" name="topic" value="6" checked><span>Âm nhạc</span></div>
+        </div>
+        <p id="errTopic" style="display:none; color: rgb(220, 38, 38);">Yêu cầu chọn 2 lựa chọn!</p>
+      </div>
+      <button id="btnNext" onclick="submitTopics()">Tiếp tục →</button>
+    </main>
+    <script>
+      function submitTopics() {
+        const n = document.querySelectorAll('input[name="topic"]:checked').length;
+        if (n !== 2) {
+          document.querySelector('#errTopic').style.display = 'block';
+          return;
+        }
+        document.querySelector('main').innerHTML = '<h1>Cảm ơn bạn đã hoàn thành khảo sát</h1>';
+      }
+    </script>"""
+    page.route('https://www.rescom.io.vn/attempts/topic-limit', lambda route: route.fulfill(body=html, content_type='text/html; charset=utf-8'))
+    page.goto('https://www.rescom.io.vn/attempts/topic-limit')
+    page.evaluate(MOCK.replace("targetCount:2", "targetCount:1"))
+    page.add_script_tag(path=str(ROOT / 'content.js'))
+    page.wait_for_function('testState.currentCount === 1', timeout=15000)
+    assert page.evaluate('testState.currentCount') == 1
+    print('PASS test_checkbox_all_selected_reduces_to_2_from_error')
+
+def test_checkbox_vague_error_steps_down_from_all(page):
+    """Test when all checkboxes are selected and error has NO number ('Lựa chọn không hợp lệ'), bot steps down and recovers."""
+    html = """<main>
+      <h1>Khảo sát kỹ năng</h1>
+      <div class="rounded-xl border p-4">
+        <p>1. Chọn kỹ năng phù hợp *</p>
+        <label><input type="checkbox" name="skill" value="1" checked> A</label>
+        <label><input type="checkbox" name="skill" value="2" checked> B</label>
+        <label><input type="checkbox" name="skill" value="3" checked> C</label>
+        <label><input type="checkbox" name="skill" value="4" checked> D</label>
+        <label><input type="checkbox" name="skill" value="5" checked> E</label>
+        <p id="errSkill" style="display:none; color: rgb(220, 38, 38);">Lựa chọn không hợp lệ</p>
+      </div>
+      <button id="btnSubmit" onclick="submitSkill()">Hoàn thành</button>
+    </main>
+    <script>
+      function submitSkill() {
+        const n = document.querySelectorAll('input[name="skill"]:checked').length;
+        if (n === 0 || n > 2) {
+          document.querySelector('#errSkill').style.display = 'block';
+          return;
+        }
+        document.querySelector('main').innerHTML = '<h1>Cảm ơn bạn đã hoàn thành khảo sát</h1>';
+      }
+    </script>"""
+    page.route('https://www.rescom.io.vn/attempts/skill-vague', lambda route: route.fulfill(body=html, content_type='text/html; charset=utf-8'))
+    page.goto('https://www.rescom.io.vn/attempts/skill-vague')
+    page.evaluate(MOCK.replace("targetCount:2", "targetCount:1"))
+    page.add_script_tag(path=str(ROOT / 'content.js'))
+    page.wait_for_function('testState.currentCount === 1', timeout=15000)
+    assert page.evaluate('testState.currentCount') == 1
+    print('PASS test_checkbox_vague_error_steps_down_from_all')
+
+def test_checkbox_exclusive_conflict_repairs(page):
+    """Test that checking an exclusive option ('Không chơi') alongside regular options auto-repairs cleanly."""
+    html = """<main>
+      <h1>Khảo sát game</h1>
+      <div class="rounded-xl border p-4">
+        <p>4. Bạn thích những thể loại game nào? *</p>
+        <label><input type="checkbox" name="game" value="moba" checked> MOBA</label>
+        <label><input type="checkbox" name="game" value="fps"> Bắn súng</label>
+        <label><input type="checkbox" name="game" value="none" checked> Không chơi</label>
+        <p id="errGame" class="text-red-500" style="display:none">Không thể chọn 'Không chơi' cùng đáp án khác</p>
+      </div>
+      <button id="btnSubmit" onclick="submitGame()">Tiếp tục</button>
+    </main>
+    <script>
+      function submitGame() {
+        const checked = Array.from(document.querySelectorAll('input[name="game"]:checked')).map(e => e.value);
+        if (checked.length === 0 || (checked.includes('none') && checked.length > 1)) {
+          document.querySelector('#errGame').style.display = 'block';
+          return;
+        }
+        document.querySelector('main').innerHTML = '<h1>Cảm ơn bạn đã hoàn thành khảo sát</h1>';
+      }
+    </script>"""
+    page.route('https://www.rescom.io.vn/attempts/game-exclusive', lambda route: route.fulfill(body=html, content_type='text/html; charset=utf-8'))
+    page.goto('https://www.rescom.io.vn/attempts/game-exclusive')
+    page.evaluate(MOCK.replace("targetCount:2", "targetCount:1"))
+    page.add_script_tag(path=str(ROOT / 'content.js'))
+    page.wait_for_function('testState.currentCount === 1', timeout=15000)
+    assert page.evaluate('testState.currentCount') == 1
+    print('PASS test_checkbox_exclusive_conflict_repairs')
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     for fn in [
@@ -357,6 +457,9 @@ with sync_playwright() as p:
         test_adjacent_checkbox_questions_no_stall,
         test_google_forms_stops_before_submit,
         test_external_survey_stops_before_submit,
+        test_checkbox_all_selected_reduces_to_2_from_error,
+        test_checkbox_vague_error_steps_down_from_all,
+        test_checkbox_exclusive_conflict_repairs,
     ]:
         page = browser.new_page()
         fn(page)
