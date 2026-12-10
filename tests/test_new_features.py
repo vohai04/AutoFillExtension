@@ -271,34 +271,95 @@ def test_adjacent_checkbox_questions_no_stall(page):
     assert page.evaluate('testState.currentCount') == 1
     print('PASS test_adjacent_checkbox_questions_no_stall')
 
+def test_google_forms_stops_before_submit(page):
+    """Test multi-page Google Forms fills pages & clicks Next, but STOPS before clicking Submit."""
+    html = """<main>
+      <h1>Khảo sát Google Forms</h1>
+      <div id="pageContent">
+        <div role="listitem">
+          <div role="heading">1. Bạn học năm mấy? *</div>
+          <label><input type="radio" name="year" value="1"> Năm 1</label>
+          <label><input type="radio" name="year" value="2"> Năm 2</label>
+        </div>
+      </div>
+      <div id="navButtons">
+        <button id="btnNext" jsname="OCpkoe" onclick="goPage2()">Tiếp</button>
+      </div>
+    </main>
+    <script>
+      window.submitted = false;
+      window.nextClicked = false;
+      function goPage2() {
+        window.nextClicked = true;
+        document.querySelector('#pageContent').innerHTML = `
+          <div role="listitem">
+            <div role="heading">2. Bạn muốn góp ý gì? *</div>
+            <label><input type="checkbox" name="improve" value="ui"> Giao diện</label>
+            <label><input type="checkbox" name="improve" value="speed"> Tốc độ</label>
+            <textarea required></textarea>
+          </div>`;
+        document.querySelector('#navButtons').innerHTML = `
+          <button id="btnBack" jsname="GeGHKb">Quay lại</button>
+          <button id="btnSubmit" jsname="M2UYVd" onclick="window.submitted=true; document.querySelector('main').innerHTML='<h1>Câu trả lời của bạn đã được ghi lại</h1>'">Gửi</button>`;
+      }
+    </script>"""
+    page.route('https://docs.google.com/forms/d/e/test-form/viewform', lambda route: route.fulfill(body=html, content_type='text/html; charset=utf-8'))
+    page.goto('https://docs.google.com/forms/d/e/test-form/viewform')
+    page.evaluate(MOCK.replace("targetCount:2", "targetCount:1"))
+    page.add_script_tag(path=str(ROOT / 'content.js'))
+    page.wait_for_function('testState.isRunning === false', timeout=15000)
+    assert page.evaluate('window.nextClicked') is True
+    assert page.evaluate('window.submitted') is False
+    assert page.evaluate('!!document.querySelector("input[name=improve]:checked")') is True
+    assert page.evaluate('Boolean(document.querySelector("textarea").value.trim())') is True
+    assert 'kiểm tra' in page.evaluate('testState.botStatus').lower()
+    print('PASS test_google_forms_stops_before_submit')
+
+def test_external_survey_stops_before_submit(page):
+    """Test any other external survey (e.g. Microsoft Forms) fills all questions and STOPS before clicking Submit."""
+    html = """<main>
+      <h1>Microsoft Forms Survey</h1>
+      <div role="listitem">
+        <h3>1. Đánh giá chung *</h3>
+        <label><input type="radio" name="rating" value="5"> Rất hài lòng</label>
+        <label><input type="radio" name="rating" value="4"> Hài lòng</label>
+      </div>
+      <div role="listitem">
+        <h3>2. Chọn tối đa 2 mục (chọn tối đa 2) *</h3>
+        <label><input type="checkbox" name="opts" value="a"> A</label>
+        <label><input type="checkbox" name="opts" value="b"> B</label>
+        <label><input type="checkbox" name="opts" value="c"> C</label>
+      </div>
+      <button id="submitBtn" onclick="window.submitted=true">Gửi</button>
+    </main>
+    <script>window.submitted = false;</script>"""
+    page.route('https://forms.office.com/r/external-test', lambda route: route.fulfill(body=html, content_type='text/html; charset=utf-8'))
+    page.goto('https://forms.office.com/r/external-test')
+    page.evaluate(MOCK.replace("targetCount:2", "targetCount:1"))
+    page.add_script_tag(path=str(ROOT / 'content.js'))
+    page.wait_for_function('testState.isRunning === false', timeout=15000)
+    assert page.evaluate('window.submitted') is False
+    assert page.evaluate('!!document.querySelector("input[name=rating]:checked")') is True
+    assert page.evaluate('document.querySelectorAll("input[name=opts]:checked").length <= 2') is True
+    assert page.evaluate('document.querySelectorAll("input[name=opts]:checked").length >= 1') is True
+    assert 'kiểm tra' in page.evaluate('testState.botStatus').lower()
+    print('PASS test_external_survey_stops_before_submit')
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
-    page = browser.new_page()
-    test_date_and_auto_repair(page)
-    page.close()
-
-    page = browser.new_page()
-    test_portal_list_and_next_survey(page)
-    page.close()
-
-    page = browser.new_page()
-    test_skip_google_forms_and_cancel(page)
-    page.close()
-
-    page = browser.new_page()
-    test_checkbox_selection_limits(page)
-    page.close()
-
-    page = browser.new_page()
-    test_survey_with_google_forms_option(page)
-    page.close()
-
-    page = browser.new_page()
-    test_google_form_bridge_cancel(page)
-    page.close()
-
-    page = browser.new_page()
-    test_adjacent_checkbox_questions_no_stall(page)
-    page.close()
+    for fn in [
+        test_date_and_auto_repair,
+        test_portal_list_and_next_survey,
+        test_skip_google_forms_and_cancel,
+        test_checkbox_selection_limits,
+        test_survey_with_google_forms_option,
+        test_google_form_bridge_cancel,
+        test_adjacent_checkbox_questions_no_stall,
+        test_google_forms_stops_before_submit,
+        test_external_survey_stops_before_submit,
+    ]:
+        page = browser.new_page()
+        fn(page)
+        page.close()
 
     browser.close()

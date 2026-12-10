@@ -684,7 +684,7 @@
   function navigation(kind, includeDisabled = false) {
     const patterns = {
       next: /^(tiep tuc|tiep theo|tiep|trang tiep|next|next page|continue|proceed)(\b|$)/,
-      submit: /^(gui|gui cau tra loi|nop|nop bai|hoan thanh|ket thuc|submit|submit survey|finish|complete)(\b|$)/,
+      submit: /^(gui|gui cau tra loi|nop|nop bai|hoan thanh|hoan tat|ket thuc|xac nhan gui|submit|submit survey|finish|complete|send)(\b|$)/,
       repeat: /^(gui cau tra loi khac|gui phan hoi khac|submit another response|lam lai khao sat|take survey again|respond again)(\b|$)/
     };
     return all('button,[role="button"],input[type="submit"],input[type="button"],a[href]')
@@ -730,7 +730,11 @@
         if (status !== lastStatus) { await save({botStatus:status}); lastStatus = status; }
       }
       const button = navigation('submit');
-      if (button && !countdown) return {button, next:false};
+      if (button && (!countdown || isExternalSurvey())) return {button, next:false};
+      if (isExternalSurvey()) {
+        const extSubmit = navigation('submit', true);
+        if (extSubmit) return {button:extSubmit, next:false};
+      }
       if (Date.now() >= deadline) return null;
       await sleep(250);
     }
@@ -762,8 +766,8 @@
     const path = location.pathname.toLowerCase();
     // Never treat an in-progress attempt as a list page
     if (/\/attempts\/[0-9a-f-]{36}/i.test(path)) return false;
-    // Google Forms confirmation page – not a list page
-    if (isGoogleFormsSurvey()) return false;
+    // External surveys (Google Forms, Microsoft Forms, Typeform, etc.) are never Rescom list pages
+    if (isExternalSurvey()) return false;
     // Known Rescom list / explore paths
     if (path.includes('/explore') || path.includes('/kham-pha') ||
         path.includes('/marketplace') || path.includes('/surveys') ||
@@ -771,6 +775,14 @@
     // Fallback: page has multiple survey cards
     const cards = all('.survey-card, .survey-item, [data-survey-id], [class*="survey-card"], [class*="survey-item"]');
     return cards.length >= 2;
+  }
+
+  function isExternalSurveyCard(cardText, href) {
+    const isNativeRescom = /trong rescom/.test(cardText);
+    if (!isNativeRescom && /google forms|google form|microsoft forms|typeform|surveymonkey|qualtrics|jotform|tally|nen tang khac|external|tab moi/.test(cardText)) {
+      return true;
+    }
+    return /google-form|docs\.google\.com|forms\.google\.com|forms\.gle|forms\.office\.com/.test(href);
   }
 
   function findUndoneSurveyItem() {
@@ -802,9 +814,7 @@
       if (/\bda lam\b|\bda hoan thanh\b|\bda tham gia\b|\bhoan tat\b|\bcompleted\b|\bdone\b/.test(cardText)) continue;
 
       // Skip hoàn toàn nếu là Google Forms hoặc nền tảng bên ngoài (trừ khi có badge "trong rescom")
-      const isNativeRescom = /trong rescom/.test(cardText);
-      if (!isNativeRescom && /google forms|google form|nen tang khac|external|tab moi/.test(cardText)) continue;
-      if (/google-form|docs\.google\.com|forms\.google\.com/.test(href)) continue;
+      if (isExternalSurveyCard(cardText, href)) continue;
 
       const titleEl = card.querySelector('h1,h2,h3,h4,h5,.title,[class*="title"],[class*="Title"]');
       const title = (titleEl?.textContent || card.textContent).slice(0, 80).trim();
@@ -825,11 +835,8 @@
     for (const card of cards) {
       const cardText = normalize(card.textContent);
       if (/\bda lam\b|\bda hoan thanh\b|\bda tham gia\b|\bcompleted\b/.test(cardText)) continue;
-      const isNativeRescom = /trong rescom/.test(cardText);
-      if (!isNativeRescom && /google forms|google form|nen tang khac|external/.test(cardText)) continue;
-
       const href = card.querySelector('a[href]')?.getAttribute('href') || card.getAttribute('href') || '';
-      if (/google-form|docs\.google\.com/.test(href)) continue;
+      if (isExternalSurveyCard(cardText, href)) continue;
 
       const titleEl = card.querySelector('h1,h2,h3,h4,h5,.title,[class*="title"]');
       const title = (titleEl?.textContent || card.textContent).slice(0, 80).trim();
@@ -887,7 +894,18 @@
 
   // Detect if we're currently inside a Google Forms survey tab
   function isGoogleFormsSurvey() {
-    return /docs\.google\.com\/forms|forms\.google\.com/.test(location.hostname + location.pathname);
+    return /docs\.google\.com\/forms|forms\.google\.com/.test(location.hostname + location.pathname) ||
+      location.hostname.toLowerCase() === 'forms.gle';
+  }
+
+  // Detect any external survey outside Rescom (Google Forms, Microsoft Forms, Typeform, etc.)
+  function isExternalSurvey() {
+    if (isGoogleFormsSurvey()) return true;
+    const host = location.hostname.toLowerCase();
+    if (host === 'rescom.io.vn' || host.endsWith('.rescom.io.vn') || host === 'survey.test') {
+      return false;
+    }
+    return true;
   }
 
   async function confirmCompletion(token) {
@@ -907,14 +925,12 @@
 
     if (!alive(token)) return true;
 
-    // ── Google Forms survey ──────────────────────────────────────────────────
-    // After submitting a Google Forms survey we STOP so the user can copy the
-    // gift/reward code shown on the confirmation page.  We do NOT auto-navigate
-    // back because the code would disappear.
-    if (isGoogleFormsSurvey()) {
+    // ── External survey (Google Forms, Microsoft Forms, etc.) ────────────────
+    // Never auto-navigate back from an external survey completion page.
+    if (isExternalSurvey()) {
       await stop(
-        `✅ Hoàn thành khảo sát Google Forms (${context.currentCount}/${context.targetCount}). ` +
-        `📋 Hãy lấy mã nhận quà trên trang này trước khi đóng!`,
+        `✅ Hoàn thành khảo sát bên ngoài (${context.currentCount}/${context.targetCount}). ` +
+        `📋 Hãy kiểm tra kết quả hoặc lấy mã nhận quà trên trang này trước khi đóng!`,
         token
       );
       return true;
@@ -937,6 +953,16 @@
     // and automatically start the next undone survey.
     await returnToSurveyListPage(token);
     return false;
+  }
+
+  async function pauseIfExternalSubmit(ready, token) {
+    if (!ready || ready.next || !isExternalSurvey()) return false;
+    ready.button?.scrollIntoView({block:'center'});
+    await stop(
+      '⏸️ Đã điền xong khảo sát bên ngoài. Hãy kiểm tra lại câu trả lời rồi tự bấm Gửi!',
+      token
+    );
+    return true;
   }
 
   async function run(token) {
@@ -993,7 +1019,7 @@
       const isGoogleFormAttemptUrl = pathLower.includes('/google-form');
       const hasSurveyChoices = controls().some(el => el.matches(CHOICE));
       const hasBridgeButton = all('button, a, [role="button"]').some(b => visible(b) && /mo google form|open google form/i.test(normalize(b.textContent || '')));
-      const hasGoogleFormsBridge = !isGoogleFormsSurvey() && !hasSurveyChoices && (isGoogleFormAttemptUrl || hasBridgeButton);
+      const hasGoogleFormsBridge = !isExternalSurvey() && !hasSurveyChoices && (isGoogleFormAttemptUrl || hasBridgeButton);
 
       if (hasGoogleFormsBridge) {
         // Track current attempt URL as completed/skipped so we don't open it again
@@ -1076,6 +1102,7 @@
         return;
       }
 
+      if (await pauseIfExternalSubmit(ready, token)) return;
       let {button, next} = ready;
       const before = signature();
       const beforeControls = controls();
@@ -1128,6 +1155,7 @@
             await autoRepairAllInvalid(token);
             await sleep(400);
             const retryReady = await waitForNavigation(token);
+            if (await pauseIfExternalSubmit(retryReady, token)) return;
             if (retryReady?.button && usable(retryReady.button)) {
               button = retryReady.button;
               button.scrollIntoView({block:'center'});
@@ -1202,7 +1230,7 @@
 
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.type === 'SURVEY_PING') {
-      sendResponse({version:'5.4'});
+      sendResponse({version:'5.5'});
     } else if (request.type === 'START_SURVEY_RUN') {
       sync().then(() => sendResponse({started:Boolean(context?.isRunning && activeRunId === request.runId)}));
       return true;

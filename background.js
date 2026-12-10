@@ -90,7 +90,7 @@ async function startBot(request) {
     try { ready = await tabMessage(tab.id, { type: 'SURVEY_PING' }); } catch { /* inject below */ }
 
     let injectionError = null;
-    if (ready?.version !== '5.4') {
+    if (ready?.version !== '5.5') {
       try {
         await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
         ready = await tabMessage(tab.id, { type: 'SURVEY_PING' });
